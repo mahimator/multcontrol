@@ -735,3 +735,23 @@ fn current_pointer() -> (i32, i32) {
 
 /// Nothing to tear down explicitly; the process exit removes the tap.
 pub fn shutdown() {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn physical_modifier_keys_map_to_protocol_flags() {
+        assert_eq!(modifier_flag(Key::LShift), Some(mods::SHIFT));
+        assert_eq!(modifier_flag(Key::RShift), Some(mods::SHIFT));
+        assert_eq!(modifier_flag(Key::LCtrl), Some(mods::CTRL));
+        assert_eq!(modifier_flag(Key::RCtrl), Some(mods::CTRL));
+        assert_eq!(modifier_flag(Key::LAlt), Some(mods::ALT));
+        assert_eq!(modifier_flag(Key::RAlt), Some(mods::ALT));
+        assert_eq!(modifier_flag(Key::LMeta), Some(mods::META));
+        assert_eq!(modifier_flag(Key::RMeta), Some(mods::META));
+        assert_eq!(modifier_flag(Key::A), None);
+        // Caps Lock is a toggle, not a held modifier transition.
+        assert_eq!(modifier_flag(Key::CapsLock), None);
+    }
+}
