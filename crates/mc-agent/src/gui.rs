@@ -34,7 +34,7 @@ pub fn run(
     windows::run(status_rx, command_tx, running);
     #[cfg(not(any(target_os = "macos", windows)))]
     {
-        let _ = (status_rx, command_tx, running);
+        let _ = (status_rx, command_tx);
         while running.load(Ordering::SeqCst) {
             std::thread::sleep(std::time::Duration::from_millis(250));
         }
