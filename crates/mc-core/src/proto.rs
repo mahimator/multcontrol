@@ -212,7 +212,7 @@ impl InputEvent {
                 }
             }
             kind::MOUSE_MOVE => {
-                if payload.len() < 4 {
+                if payload.len() != 4 {
                     return None;
                 }
                 InputEvent::MouseMove {
