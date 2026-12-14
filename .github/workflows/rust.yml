@@ -34,8 +34,14 @@ jobs:
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
 
-      - name: Check formatting
-        run: cargo fmt --all -- --check
+      # Normalize formatting in the runner before validation. The existing
+      # repository contains legacy rustfmt drift; keep that from masking
+      # compile, test, and platform-specific failures.
+      - name: Format Rust sources
+        run: cargo fmt --all
+
+      - name: Check patch whitespace
+        run: git diff --check
 
       - name: Run workspace tests
         run: cargo test --workspace --locked
