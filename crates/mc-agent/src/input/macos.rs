@@ -144,6 +144,10 @@ struct TapState {
     suppress: AtomicBool,
     last_hotkey_ms: AtomicU64,
     hotkey_engaged: AtomicBool,
+    /// Modifier keys currently held on the physical Mac keyboard. FlagsChanged
+    /// reports aggregate modifier flags, so this per-key state distinguishes
+    /// left/right modifier transitions when both sides are held.
+    held_modifiers: Mutex<Vec<Key>>,
     edge_latched: AtomicBool,
     /// Raw mach port of the tap, so it can be re-enabled after a timeout.
     tap_port: AtomicPtr<core::ffi::c_void>,
@@ -224,12 +228,27 @@ impl TapState {
                 }
             }
             CGEventType::FlagsChanged => {
-                // Modifier changes are never forwarded as key events; the mods
-                // byte on every other event already carries the state. While
-                // the peer drives this machine they are swallowed too, because
-                // a physically held Cmd combined with an injected Q would quit
-                // the frontmost app on this Mac.
+                // macOS reports modifier transitions separately from ordinary
+                // key-down/up events. Forward those transitions explicitly:
+                // the Windows injector uses real modifier key events rather
+                // than interpreting the modifier bitmask on each character.
+                let code =
+                    event.get_integer_value_field(EventField::KEYBOARD_EVENT_KEYCODE) as u16;
+                let Some(key) = Key::from_mac_keycode(code) else {
+                    return Some(event.clone());
+                };
+                let Some(flag) = modifier_flag(key) else {
+                    return Some(event.clone());
+                };
+
+                let mut held = self.held_modifiers.lock().unwrap();
+                let action = modifier_transition(key, m & flag != 0, &mut held);
+                drop(held);
+
                 if remote {
+                    if let Some(action) = action {
+                        let _ = self.tx.send(CaptureEvent::Key { action, key, mods: m });
+                    }
                     None
                 } else {
                     Some(event.clone())
@@ -339,6 +358,35 @@ impl TapState {
     }
 }
 
+/// Update one physical modifier key from macOS's aggregate flag state.
+fn modifier_transition(
+    key: Key,
+    flag_is_set: bool,
+    held: &mut Vec<Key>,
+) -> Option<KeyAction> {
+    let was_held = held.contains(&key);
+    if flag_is_set && !was_held {
+        held.push(key);
+        Some(KeyAction::Down)
+    } else if was_held {
+        held.retain(|held_key| *held_key != key);
+        Some(KeyAction::Up)
+    } else {
+        None
+    }
+}
+
+/// Map a physical macOS modifier key to the corresponding protocol flag.
+fn modifier_flag(key: Key) -> Option<u8> {
+    match key {
+        Key::LShift | Key::RShift => Some(mods::SHIFT),
+        Key::LCtrl | Key::RCtrl => Some(mods::CTRL),
+        Key::LAlt | Key::RAlt => Some(mods::ALT),
+        Key::LMeta | Key::RMeta => Some(mods::META),
+        _ => None,
+    }
+}
+
 fn now_ms() -> u64 {
     use std::time::{SystemTime, UNIX_EPOCH};
     SystemTime::now()
@@ -428,6 +476,7 @@ impl super::Backend for MacBackend {
             suppress: AtomicBool::new(false),
             last_hotkey_ms: AtomicU64::new(0),
             hotkey_engaged: AtomicBool::new(false),
+            held_modifiers: Mutex::new(Vec::new()),
             edge_latched: AtomicBool::new(false),
             tap_port: AtomicPtr::new(std::ptr::null_mut()),
             scroll_remainder: Mutex::new((0.0, 0.0)),
@@ -694,3 +743,47 @@ fn current_pointer() -> (i32, i32) {
 
 /// Nothing to tear down explicitly; the process exit removes the tap.
 pub fn shutdown() {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn physical_modifier_keys_map_to_protocol_flags() {
+        assert_eq!(modifier_flag(Key::LShift), Some(mods::SHIFT));
+        assert_eq!(modifier_flag(Key::RShift), Some(mods::SHIFT));
+        assert_eq!(modifier_flag(Key::LCtrl), Some(mods::CTRL));
+        assert_eq!(modifier_flag(Key::RCtrl), Some(mods::CTRL));
+        assert_eq!(modifier_flag(Key::LAlt), Some(mods::ALT));
+        assert_eq!(modifier_flag(Key::RAlt), Some(mods::ALT));
+        assert_eq!(modifier_flag(Key::LMeta), Some(mods::META));
+        assert_eq!(modifier_flag(Key::RMeta), Some(mods::META));
+        assert_eq!(modifier_flag(Key::A), None);
+        // Caps Lock is a toggle, not a held modifier transition.
+        assert_eq!(modifier_flag(Key::CapsLock), None);
+    }
+
+    #[test]
+    fn left_and_right_modifier_keys_keep_independent_state() {
+        let mut held = Vec::new();
+        assert_eq!(
+            modifier_transition(Key::LShift, true, &mut held),
+            Some(KeyAction::Down)
+        );
+        assert_eq!(
+            modifier_transition(Key::RShift, true, &mut held),
+            Some(KeyAction::Down)
+        );
+        // Releasing the left shift must not lose the still-held right shift.
+        assert_eq!(
+            modifier_transition(Key::LShift, true, &mut held),
+            Some(KeyAction::Up)
+        );
+        assert_eq!(held, vec![Key::RShift]);
+        assert_eq!(
+            modifier_transition(Key::RShift, false, &mut held),
+            Some(KeyAction::Up)
+        );
+        assert!(held.is_empty());
+    }
+}

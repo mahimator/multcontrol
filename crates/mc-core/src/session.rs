@@ -279,7 +279,7 @@ impl Session {
             }
             Err(e) => return Err(e),
         }
-        let len = u32::from_le_bytes([header[0], header[1], header[2], header[3]]);
+        let len = u32::from_le_bytes([header[0], header[1], header[2], header[3]]) as usize;
         if len < NONCE_PREFIX_LEN + AUTH_TAG_LEN || len > MAX_SEALED_FRAME_LEN {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -287,7 +287,7 @@ impl Session {
             ));
         }
         let kind = header[4];
-        let mut sealed = vec![0u8; len as usize];
+        let mut sealed = vec![0u8; len];
         self.stream.read_exact(&mut sealed)?;
         let plaintext = self
             .dec
@@ -336,7 +336,7 @@ impl SessionReader {
             }
             Err(e) => return Err(e),
         }
-        let len = u32::from_le_bytes([header[0], header[1], header[2], header[3]]);
+        let len = u32::from_le_bytes([header[0], header[1], header[2], header[3]]) as usize;
         if len < NONCE_PREFIX_LEN + AUTH_TAG_LEN || len > MAX_SEALED_FRAME_LEN {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -344,7 +344,7 @@ impl SessionReader {
             ));
         }
         let kind = header[4];
-        let mut sealed = vec![0u8; len as usize];
+        let mut sealed = vec![0u8; len];
         self.stream.read_exact(&mut sealed)?;
         let plaintext = self
             .dec
