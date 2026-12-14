@@ -241,18 +241,8 @@ impl TapState {
                     return Some(event.clone());
                 };
 
-                let pressed = m & flag != 0;
                 let mut held = self.held_modifiers.lock().unwrap();
-                let was_held = held.contains(&key);
-                let action = if pressed && !was_held {
-                    held.push(key);
-                    Some(KeyAction::Down)
-                } else if was_held {
-                    held.retain(|held_key| *held_key != key);
-                    Some(KeyAction::Up)
-                } else {
-                    None
-                };
+                let action = modifier_transition(key, m & flag != 0, &mut held);
                 drop(held);
 
                 if remote {
@@ -365,6 +355,24 @@ impl TapState {
             }
             _ => Some(event.clone()),
         }
+    }
+}
+
+/// Update one physical modifier key from macOS's aggregate flag state.
+fn modifier_transition(
+    key: Key,
+    flag_is_set: bool,
+    held: &mut Vec<Key>,
+) -> Option<KeyAction> {
+    let was_held = held.contains(&key);
+    if flag_is_set && !was_held {
+        held.push(key);
+        Some(KeyAction::Down)
+    } else if was_held {
+        held.retain(|held_key| *held_key != key);
+        Some(KeyAction::Up)
+    } else {
+        None
     }
 }
 
@@ -753,5 +761,29 @@ mod tests {
         assert_eq!(modifier_flag(Key::A), None);
         // Caps Lock is a toggle, not a held modifier transition.
         assert_eq!(modifier_flag(Key::CapsLock), None);
+    }
+
+    #[test]
+    fn left_and_right_modifier_keys_keep_independent_state() {
+        let mut held = Vec::new();
+        assert_eq!(
+            modifier_transition(Key::LShift, true, &mut held),
+            Some(KeyAction::Down)
+        );
+        assert_eq!(
+            modifier_transition(Key::RShift, true, &mut held),
+            Some(KeyAction::Down)
+        );
+        // Releasing the left shift must not lose the still-held right shift.
+        assert_eq!(
+            modifier_transition(Key::LShift, true, &mut held),
+            Some(KeyAction::Up)
+        );
+        assert_eq!(held, vec![Key::RShift]);
+        assert_eq!(
+            modifier_transition(Key::RShift, false, &mut held),
+            Some(KeyAction::Up)
+        );
+        assert!(held.is_empty());
     }
 }
